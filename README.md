@@ -1,7 +1,10 @@
 # AI SAM
-1. `npm install`
-2. Copy `.env.example` to `.env.local`; add your NVIDIA key and model ID (from build.nvidia.com). Tavily key and vision model are optional.
-3. `npm run dev`
-4. Deploy: push to GitHub, import into Vercel, add the same variables, deploy.
+Only one variable is required: `NVIDIA_API_KEY`.
 
-Chats are stored in your browser only. The API routes have no login or rate limiting: add both before sharing widely, or others can use up your quota.
+Local: `npm install`, copy `.env.example` to `.env.local`, add the key, `npm run dev`.
+Vercel: import the repo, add `NVIDIA_API_KEY`, deploy.
+
+- Auto picks a model from NVIDIA's live model list.
+- Search and Research use Wikipedia. Optional: add `TAVILY_API_KEY` for full web search.
+- Voice input needs a browser with speech recognition; the browser may process audio on its vendor's servers.
+- No login or rate limit: add both before sharing widely.

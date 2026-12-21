@@ -3,11 +3,11 @@ import { useEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import gsap from 'gsap'
-import { ArrowUp, ArrowDown, Copy, Globe, Menu, Paperclip, Pencil, Plus, RotateCcw, Square, Trash2, X } from 'lucide-react'
-import { parse, Att } from '../lib/files'
+import { ArrowUp, ArrowDown, Copy, Globe, Menu, Paperclip, Mic, Pencil, Plus, RotateCcw, Square, Trash2, X } from 'lucide-react'
+import { parse, relevant, Att } from '../lib/files'
 
 type Src = { title: string; url: string; content: string }
-type Msg = { role: 'user' | 'assistant'; content: string; files?: Att[]; sources?: Src[]; error?: string }
+type Msg = { role: 'user' | 'assistant'; content: string; files?: Att[]; sources?: Src[]; model?: string; error?: string }
 type Chat = { id: string; title: string; at: number; msgs: Msg[] }
 const ideas = [['Research something', 'Research the current state of '], ['Write code', 'Write code that '], ['Analyze a document', ''], ['Explore an idea', 'Help me explore this idea: ']]
 
@@ -16,9 +16,11 @@ export default function Page() {
   const [cur, setCur] = useState('')
   const [text, setText] = useState('')
   const [files, setFiles] = useState<Att[]>([])
-  const [cfg, setCfg] = useState<{ models: string[]; search: boolean }>({ models: [], search: false })
+  const [cfg, setCfg] = useState<{ models: string[] }>({ models: [] })
   const [model, setModel] = useState('')
-  const [web, setWeb] = useState(false)
+  const [mode, setMode] = useState<'chat' | 'search' | 'research'>('chat')
+  const [mic, setMic] = useState(false)
+  const rec = useRef<any>(null)
   const [busy, setBusy] = useState('')
   const [note, setNote] = useState('')
   const [side, setSide] = useState(false)
@@ -55,8 +57,21 @@ export default function Page() {
     }
   }
 
+  function voice() {
+    if (mic) return rec.current?.stop()
+    const S = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+    if (!S) return setNote('Voice input is not supported in this browser. Try Chrome.')
+    const x = rec.current = new S(), start = text ? text + ' ' : ''
+    x.lang = navigator.language; x.interimResults = true; x.continuous = true
+    x.onresult = (e: any) => setText(start + Array.from(e.results).map((v: any) => v[0].transcript).join(''))
+    x.onerror = (e: any) => setNote(`Voice input failed: ${e.error}`)
+    x.onend = () => setMic(false)
+    x.start(); setMic(true)
+  }
+
   async function send(content: string, att: Att[], history: Msg[]) {
     if (busy || (!content.trim() && !att.length)) return
+    rec.current?.abort()
     const id = cur || crypto.randomUUID()
     const all: Msg[] = [...history, { role: 'user', content, files: att }]
     const reply: Msg = { role: 'assistant', content: '' }
@@ -65,7 +80,7 @@ export default function Page() {
       const next = { id, title: old?.title || content.slice(0, 40) || att[0].name, at: Date.now(), msgs: [...all, { ...reply }] }
       return old ? cs.map(c => c.id === id ? next : c) : [next, ...cs]
     })
-    setCur(id); setText(''); setFiles([]); setAway(false); setBusy(web ? 'Searching the web…' : 'Thinking…'); paint()
+    setCur(id); setText(''); setFiles([]); setAway(false); setBusy(mode === 'chat' ? 'Thinking…' : 'Planning the search…'); paint()
     const ac = ctl.current = new AbortController()
     const post = async (url: string, body: object) => {
       const r = await fetch(url, { method: 'POST', body: JSON.stringify(body), signal: ac.signal })
@@ -73,20 +88,26 @@ export default function Page() {
       return r
     }
     try {
-      if (web) {
-        const prev = history.filter(m => m.role === 'user').at(-1)?.content || ''
-        reply.sources = await (await post('/api/search', { query: `${content} ${prev.slice(0, 150)}` })).json()
-        paint(); setBusy('Thinking…')
+      const research = mode === 'research'
+      if (mode !== 'chat') {
+        const recent = history.filter(m => m.role === 'user').slice(-2).map(m => ({ role: 'user', content: m.content.slice(0, 500) }))
+        const queries = await (await post('/api/chat', { plan: true, research, messages: [...recent, { role: 'user', content }] })).json()
+        setBusy(`Searching: ${queries.join(', ')}`)
+        reply.sources = await (await post('/api/search', { queries: queries.length ? queries : [content] })).json()
+        if (!reply.sources!.length) throw new Error('No sources found. Try different words or turn search off.')
+        paint(); setBusy(research ? 'Writing the report…' : 'Thinking…')
       }
       let vision = false
       const out = all.slice(-12).map((m, i, a) => {
-        let c = m.content + (m.files || []).filter(f => f.text).map(f => `\n\n[File: ${f.name}]\n${f.text}`).join('')
+        let c = m.content + (m.files || []).filter(f => f.text).map(f => `\n\n[File: ${f.name}]\n${relevant(f.text!, content)}`).join('')
         if (i === a.length - 1 && reply.sources) c += '\n\nWeb results (cite as [1], [2]):\n' + reply.sources.map((s, n) => `[${n + 1}] ${s.title}: ${s.content}`).join('\n')
         const imgs = i === a.length - 1 ? (m.files || []).filter(f => f.image) : []
         if (imgs.length) vision = true
         return { role: m.role, content: imgs.length ? [{ type: 'text', text: c }, ...imgs.map(f => ({ type: 'image_url', image_url: { url: f.image } }))] : c }
       })
-      const reader = (await post('/api/chat', { messages: out, model, vision })).body!.getReader()
+      const res = await post('/api/chat', { messages: out, model, vision, research, question: content })
+      reply.model = res.headers.get('X-Model') || ''
+      const reader = res.body!.getReader()
       const dec = new TextDecoder()
       let buf = ''
       for (;;) {
@@ -142,6 +163,7 @@ export default function Page() {
               <button className="btn !p-1 align-middle" aria-label="Edit and resend" disabled={!!busy} onClick={() => { setText(m.content); setFiles((m.files || []).filter(f => f.text || f.image)); setChats(x => x.map(c => c.id === cur ? { ...c, msgs: msgs.slice(0, i) } : c)) }}><Pencil size={12} /></button>
             </div> : <div>
               <div className="md"><Markdown remarkPlugins={[gfm]} components={{ a: p => <a href={p.href} target="_blank" rel="noreferrer">{p.children}</a> }}>{cite(m)}</Markdown></div>
+              {m.model && <p className="text-xs text-neutral-500">{m.model}</p>}
               {m.error && <p role="alert" className="text-red-400">{m.error}</p>}
               {m.sources && <div className="text-sm text-neutral-400">Sources{m.sources.map((s, n) => <a key={s.url} href={s.url} target="_blank" rel="noreferrer" className="block truncate hover:text-white">{n + 1}. {s.title} ({new URL(s.url).hostname})</a>)}</div>}
               {!busy && <div className="flex"><button className="btn" aria-label="Copy" onClick={() => navigator.clipboard.writeText(m.content)}><Copy size={14} /></button>{i === msgs.length - 1 && <button className="btn" onClick={redo}><RotateCcw size={14} />{m.error ? 'Retry' : 'Regenerate'}</button>}</div>}
@@ -156,18 +178,19 @@ export default function Page() {
         {note && <p className="pb-1 text-sm text-amber-300">{note}</p>}
         <div className="rounded-3xl border border-white/10 bg-white/[.04] p-2 focus-within:border-[#76d13b66]">
           <div className="flex flex-wrap gap-2">{files.map((f, i) => <span key={i} className="btn bg-white/5">{f.image && <img src={f.image} alt="" className="h-8 w-8 rounded object-cover" />}{f.name} ({Math.ceil(f.size / 1024)} KB)<button aria-label="Remove" onClick={() => setFiles(files.filter((_, j) => j !== i))}><X size={13} /></button></span>)}</div>
+          {files.some(f => f.text) && <div className="flex flex-wrap gap-1">{['Summarize', 'Key points', 'Action items', 'Explain simply', 'Find risks'].map(a => <button key={a} className="btn border border-white/10" disabled={!!busy} onClick={() => send(`${a}: the attached document`, files, msgs)}>{a}</button>)}</div>}
           <textarea value={text} rows={1} maxLength={8000} placeholder="Ask AI SAM anything..." className="max-h-48 w-full resize-none bg-transparent p-3 outline-none [field-sizing:content]"
             onChange={e => setText(e.target.value)} onPaste={e => e.clipboardData.files.length && add(e.clipboardData.files)}
             onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(text, files, msgs) } }} />
           <div className="flex items-center gap-1">
             <input ref={pick} type="file" multiple hidden accept=".pdf,.doc,.docx,.txt,.md,.csv,.json,.xlsx,.png,.jpg,.jpeg,.webp" onChange={e => { add(e.target.files!); e.target.value = '' }} />
             <button className="btn" aria-label="Attach files" onClick={() => pick.current?.click()}><Paperclip size={17} /></button>
-            <button className={`btn ${web ? 'on' : ''}`} disabled={!cfg.search} aria-pressed={web} onClick={() => setWeb(!web)}><Globe size={16} />Search</button>
-            <select aria-label="Model" value={model} onChange={e => setModel(e.target.value)} className="min-w-0 flex-1 bg-transparent text-xs text-neutral-400">{cfg.models.map(m => <option key={m} value={m} className="bg-neutral-900">{m}</option>)}</select>
+            {(['search', 'research'] as const).map(v => <button key={v} className={`btn capitalize ${mode === v ? 'on' : ''}`} aria-pressed={mode === v} onClick={() => setMode(mode === v ? 'chat' : v)}>{v === 'search' && <Globe size={16} />}{v}</button>)}
+            <button className={`btn ${mic ? 'on animate-pulse' : ''}`} aria-label="Voice input" aria-pressed={mic} onClick={voice}><Mic size={17} /></button>
+            <select aria-label="Model" value={model} onChange={e => setModel(e.target.value)} className="min-w-0 flex-1 bg-transparent text-xs text-neutral-400"><option value="" className="bg-neutral-900">Auto</option>{cfg.models.map(m => <option key={m} value={m} className="bg-neutral-900">{m}</option>)}</select>
             {busy ? <button className="btn on" aria-label="Stop" onClick={() => ctl.current?.abort()}><Square size={16} /></button> : <button className="btn !bg-[#76d13b] !text-black" aria-label="Send" disabled={!text.trim() && !files.length} onClick={() => send(text, files, msgs)}><ArrowUp size={17} /></button>}
           </div>
         </div>
-        {!cfg.search && <p className="pt-1 text-xs text-neutral-500">Web search is off. Add TAVILY_API_KEY to enable it.</p>}
       </div>
     </main>
   </div>
