@@ -3,7 +3,9 @@ import { useEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import gsap from 'gsap'
-import { ArrowUp, ArrowDown, Copy, Globe, Menu, Paperclip, Mic, Pencil, Plus, RotateCcw, Square, Trash2, X } from 'lucide-react'
+import { ArrowUp, ArrowDown, Copy, Globe, Menu, Paperclip, Mic, Pencil, Pin, PinOff, Plus, RotateCcw, Square, Trash2, X } from 'lucide-react'
+import Auth from './auth'
+import Picker from './picker'
 import { parse, relevant, Att } from '../lib/files'
 
 type Src = { title: string; url: string; content: string }
@@ -24,6 +26,7 @@ export default function Page() {
   const [busy, setBusy] = useState('')
   const [note, setNote] = useState('')
   const [side, setSide] = useState(false)
+  const [pinned, setPinned] = useState(false)
   const [q, setQ] = useState('')
   const [away, setAway] = useState(false)
   const [ready, setReady] = useState(false)
@@ -33,7 +36,7 @@ export default function Page() {
   const msgs = chats.find(c => c.id === cur)?.msgs ?? []
 
   useEffect(() => {
-    try { setChats(JSON.parse(localStorage.getItem('sam') || '[]')); setModel(localStorage.getItem('sam-model') || '') } catch {}
+    try { setChats(JSON.parse(localStorage.getItem('sam') || '[]')); setModel(localStorage.getItem('sam-model') || ''); const pin = localStorage.getItem('sam-pin') === '1'; setPinned(pin); setSide(pin && innerWidth >= 768) } catch {}
     setReady(true)
     fetch('/api/chat').then(r => r.json()).then(setCfg).catch(() => setNote('Cannot reach the server.'))
   }, [])
@@ -41,9 +44,9 @@ export default function Page() {
     if (!ready) return
     try {
       localStorage.setItem('sam', JSON.stringify(chats.map(c => ({ ...c, msgs: c.msgs.map(m => ({ ...m, files: m.files?.map(f => ({ name: f.name, size: f.size })) })) }))))
-      localStorage.setItem('sam-model', model)
+      localStorage.setItem('sam-model', model); localStorage.setItem('sam-pin', pinned ? '1' : '0')
     } catch { setNote('Browser storage is full.') }
-  }, [chats, model, ready])
+  }, [chats, model, pinned, ready])
   useEffect(() => { if (!away) box.current?.scrollTo({ top: box.current.scrollHeight }) }, [chats, away])
   useEffect(() => {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
@@ -125,17 +128,17 @@ export default function Page() {
     setBusy('')
   }
 
-  const fresh = () => { ctl.current?.abort(); setCur(''); setFiles([]); setText(''); setSide(false) }
+  const fresh = () => { ctl.current?.abort(); setCur(''); setFiles([]); setText(''); if (!pinned || innerWidth < 768) setSide(false) }
   const redo = () => { const u = msgs.at(-2)!; send(u.content, u.files || [], msgs.slice(0, -2)) }
   const cite = (m: Msg) => m.content.replace(/\[(\d+)\]/g, (t, n) => m.sources?.[n - 1] ? `[\\[${n}\\]](${m.sources[n - 1].url})` : t)
 
   return <div className="flex h-dvh overflow-hidden" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); add(e.dataTransfer.files) }}>
-    <aside className={`${side ? 'flex' : 'hidden'} fixed inset-y-0 left-0 z-10 w-72 shrink-0 flex-col gap-2 border-r border-white/10 bg-[#0d0f12] p-3 md:static`}>
-      <div className="flex justify-between"><button className="btn" onClick={fresh}><Plus size={16} />New chat</button><button className="btn" aria-label="Close sidebar" onClick={() => setSide(false)}><X size={16} /></button></div>
+    <aside className={`${side ? 'flex' : 'hidden'} fixed inset-y-0 left-0 z-10 w-72 shrink-0 flex-col gap-2 border-r border-white/10 bg-[#0d0f12] p-3 ${pinned ? 'md:static' : 'shadow-2xl'}`}>
+      <div className="flex justify-between"><button className="btn" onClick={fresh}><Plus size={16} />New chat</button><button className="btn ml-auto max-md:hidden" aria-label={pinned ? 'Unpin chat history' : 'Pin chat history'} aria-pressed={pinned} onClick={() => setPinned(!pinned)}>{pinned ? <PinOff size={16} /> : <Pin size={16} />}</button><button className="btn max-md:ml-auto" aria-label="Close sidebar" onClick={() => setSide(false)}><X size={16} /></button></div>
       <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search chats" className="rounded-lg bg-white/5 px-3 py-2 text-sm" />
       <div className="flex-1 overflow-y-auto">
         {[...chats].sort((a, b) => b.at - a.at).filter(c => c.title.toLowerCase().includes(q.toLowerCase())).map(c => <div key={c.id} className="flex">
-          <button className={`btn min-w-0 flex-1 ${c.id === cur ? 'on' : ''}`} onClick={() => { ctl.current?.abort(); setCur(c.id); setSide(false) }}><span className="truncate">{c.title}</span></button>
+          <button className={`btn min-w-0 flex-1 ${c.id === cur ? 'on' : ''}`} onClick={() => { ctl.current?.abort(); setCur(c.id); if (!pinned || innerWidth < 768) setSide(false) }}><span className="truncate">{c.title}</span></button>
           <button className="btn" aria-label="Rename" onClick={() => { const t = prompt('Rename chat', c.title); if (t) setChats(x => x.map(y => y.id === c.id ? { ...y, title: t } : y)) }}><Pencil size={13} /></button>
           <button className="btn" aria-label="Delete" onClick={() => { if (c.id === cur) fresh(); setChats(x => x.filter(y => y.id !== c.id)) }}><Trash2 size={13} /></button>
         </div>)}
@@ -143,19 +146,22 @@ export default function Page() {
       <p className="text-xs text-neutral-500">Chats are saved in this browser only and do not sync.</p>
       <button className="btn" onClick={() => { if (confirm('Delete all chats?')) { fresh(); setChats([]) } }}>Clear history</button>
     </aside>
+    {side && <div className={`fixed inset-0 bg-black/50 ${pinned ? 'md:hidden' : ''}`} onClick={() => setSide(false)} />}
 
     <main className="relative flex min-w-0 flex-1 flex-col bg-[radial-gradient(60%_40%_at_50%_100%,#76d13b12,transparent)]">
       <header className="flex items-center gap-2 p-3">
         <button className="btn" aria-label="Toggle sidebar" onClick={() => setSide(!side)}><Menu size={18} /></button>
         <img src="/logo.svg" alt="" width={24} height={24} /><b className="flex-1">AI SAM</b>
         <button className="btn" onClick={fresh}><Plus size={16} />New chat</button>
+        <Auth />
       </header>
 
       <div ref={box} onScroll={e => { const t = e.currentTarget; setAway(t.scrollHeight - t.scrollTop - t.clientHeight > 100) }} className="flex-1 overflow-y-auto px-4">
         <div className="mx-auto max-w-3xl">
-          {!msgs.length ? <div className="pt-[12vh]">
+          {!msgs.length ? <div className="pt-[5vh]">
             <h1 className="text-4xl font-semibold tracking-tight sm:text-6xl">Your thoughts. Amplified.</h1>
             <p className="mt-3 text-neutral-400">Ask anything. Explore everything.</p>
+            <img src="/dance-cat.svg" alt="Animated dancing cat" width={224} height={224} className="mx-auto mt-4 h-36 w-36 sm:h-56 sm:w-56" />
             <div className="mt-8 grid grid-cols-2 gap-2">{ideas.map(([label, start]) => <button key={label} className="btn border border-white/10 !p-4" onClick={() => start ? setText(start) : pick.current?.click()}>{label}</button>)}</div>
           </div> : msgs.map((m, i) => <div key={cur + i} className="msg py-3">
             {m.role === 'user' ? <div className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-2xl bg-white/5 px-4 py-3">
@@ -187,7 +193,7 @@ export default function Page() {
             <button className="btn" aria-label="Attach files" onClick={() => pick.current?.click()}><Paperclip size={17} /></button>
             {(['search', 'research'] as const).map(v => <button key={v} className={`btn capitalize ${mode === v ? 'on' : ''}`} aria-pressed={mode === v} onClick={() => setMode(mode === v ? 'chat' : v)}>{v === 'search' && <Globe size={16} />}{v}</button>)}
             <button className={`btn ${mic ? 'on animate-pulse' : ''}`} aria-label="Voice input" aria-pressed={mic} onClick={voice}><Mic size={17} /></button>
-            <select aria-label="Model" value={model} onChange={e => setModel(e.target.value)} className="min-w-0 flex-1 bg-transparent text-xs text-neutral-400"><option value="" className="bg-neutral-900">Auto</option>{cfg.models.map(m => <option key={m} value={m} className="bg-neutral-900">{m}</option>)}</select>
+            <Picker models={cfg.models} value={model} onChange={setModel} />
             {busy ? <button className="btn on" aria-label="Stop" onClick={() => ctl.current?.abort()}><Square size={16} /></button> : <button className="btn !bg-[#76d13b] !text-black" aria-label="Send" disabled={!text.trim() && !files.length} onClick={() => send(text, files, msgs)}><ArrowUp size={17} /></button>}
           </div>
         </div>
