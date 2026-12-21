@@ -2,6 +2,8 @@
 
 **Your thoughts. Amplified.** A dark, fast AI chat and research assistant built with Next.js and NVIDIA NIM.
 
+**Live demo:** [AI SAM](https://ai-sam-six.vercel.app/)
+
 ## Features
 - Streaming chat with Markdown, stop, retry, regenerate and edit
 - Auto model selector with a searchable model panel
